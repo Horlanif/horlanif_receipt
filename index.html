@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Horlanif Enterprise- Receipt Generator </title>
+    <link rel="stylesheet" href="style.css">
+
+    <!-- jsPDF + QR -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
+
+</head>
+
+<body>
+
+    <div class="container">
+        <h2>Customer Receipt Generator</h2>
+
+        <input type="password" id="password" placeholder="Enter Password">
+        <button onclick="unlock()">Unlock</button>
+
+        <div id="app" style="display:none;">
+            <input type="text" id="customer" placeholder="Customer Name">
+
+            <div id="items">
+                <div class="item-row">
+                    <input type="text" placeholder="Item" class="item">
+                    <input type="number" placeholder="Qty" class="qty">
+                    <input type="number" placeholder="Price" class="price">
+                </div>
+            </div>
+
+            <button onclick="addItem()">+ Add Item</button>
+            <button onclick="previewReceipt()">Preview</button>
+            <button onclick="generatePDF()">Download PDF</button>
+
+            <div id="preview"></div>
+        </div>
+    </div>
+
+    <script>
+        const { jsPDF } = window.jspdf;
+        const APP_PASSWORD = "1908";
+
+        function unlock() {
+            if (document.getElementById("password").value === APP_PASSWORD) {
+                document.getElementById("app").style.display = "block";
+            } else alert("Wrong Password");
+        }
+
+        function addItem() {
+            const div = document.createElement("div");
+            div.classList.add("item-row");
+            div.innerHTML = `
+    <input type="text" placeholder="Item" class="item">
+    <input type="number" placeholder="Qty" class="qty">
+    <input type="number" placeholder="Price" class="price">`;
+            document.getElementById("items").appendChild(div);
+        }
+
+        function generateReceiptNumber() {
+            let date = new Date();
+            let month = date.toLocaleString('default', { month: 'short' }).toUpperCase();
+            let year = date.getFullYear();
+
+            let key = `receiptCount_${month}_${year}`;
+
+            let count = parseInt(localStorage.getItem(key) || "0", 10);
+            count++;
+
+            localStorage.setItem(key, count);
+
+            return `RCPT-${month}-${year}-${String(count).padStart(4, "0")}`;
+        }
+        function isReceiptUsed(receiptNo) {
+            let used = JSON.parse(localStorage.getItem("usedReceipts") || "[]");
+            return used.includes(receiptNo);
+        }
+
+        function markReceiptUsed(receiptNo) {
+            let used = JSON.parse(localStorage.getItem("usedReceipts") || "[]");
+            used.push(receiptNo);
+            localStorage.setItem("usedReceipts", JSON.stringify(used));
+        }
+        let receiptNo = generateReceiptNumber();
+
+        if (isReceiptUsed(receiptNo)) {
+            alert("Duplicate receipt blocked!");
+        } else {
+            markReceiptUsed(receiptNo);
+        }
+
+        function collect() {
+            let rows = document.querySelectorAll(".item-row");
+            let data = []; let total = 0;
+            rows.forEach(r => {
+                let item = r.querySelector('.item').value;
+                let qty = parseFloat(r.querySelector('.qty').value) || 0;
+                let price = parseFloat(r.querySelector('.price').value) || 0;
+                let t = qty * price;
+                if (item) { total += t; data.push({ item, qty, price, total: t }); }
+            });
+            return { data, total };
+        }
+
+        function previewReceipt() {
+            let customer = document.getElementById('customer').value;
+            let { data, total } = collect();
+            let date = new Date().toLocaleString();
+
+            let html = `<b>HORLANIF TRADE & TECH</b><br>
+    Customer: ${customer}<br>Date: ${date}<hr>`;
+
+            data.forEach(d => {
+                html += `${d.item} - ${d.qty} x ₦${d.price} = ₦${d.total}<br>`;
+            });
+
+            html += `<hr><b>Total: ₦${total}</b>`;
+            html += `<div class='cut'>--- CUT HERE ---</div>`;
+            html += html;
+
+            document.getElementById('preview').innerHTML = html;
+        }
+        function numberToWords(num) {
+            const ones = [
+                "", "One", "Two", "Three", "Four", "Five", "Six",
+                "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve",
+                "Thirteen", "Fourteen", "Fifteen", "Sixteen",
+                "Seventeen", "Eighteen", "Nineteen"
+            ];
+
+            const tens = [
+                "", "", "Twenty", "Thirty", "Forty",
+                "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"
+            ];
+
+            if ((num = num.toString()).length > 9) return "Overflow";
+
+            let n = ("000000000" + num).substr(-9).match(/.{1,3}/g);
+            let str = "";
+
+            let labels = ["Million", "Thousand", "Hundred"];
+            let values = [];
+
+            for (let i = 0; i < n.length; i++) {
+                let part = parseInt(n[i]);
+                if (part) {
+                    let h = Math.floor(part / 100);
+                    let t = part % 100;
+                    let word = "";
+
+                    if (h) word += ones[h] + " Hundred ";
+                    if (t < 20) word += ones[t];
+                    else {
+                        word += tens[Math.floor(t / 10)] + " " + ones[t % 10];
+                    }
+
+                    values.push(word + " " + labels[i]);
+                }
+            }
+
+            return values.join(" ").trim() + " Naira Only";
+        }
+        function generatePDF() {
+            let customer = document.getElementById('customer').value || "Walk-in";
+            customer = customer.replace(/\s+/g, "_");
+
+            let receiptNo = generateReceiptNumber();
+
+            if (isReceiptUsed(receiptNo)) {
+                alert("Duplicate receipt blocked!");
+                return;
+            }
+
+
+            let { data, total } = collect();
+            total = Math.round(total);
+
+            let amountInWords = numberToWords(total);
+
+            markReceiptUsed(receiptNo);
+
+            let date = new Date();
+            let month = date.toLocaleString('default', { month: 'long' });
+            let year = date.getFullYear();
+            let fullDate = date.toLocaleString();
+
+
+            const doc = new jsPDF();
+
+            // ✅ LOAD IMAGES PROPERLY (DIRECT FILES)
+            const logoImg = new Image();
+            const stampImg = new Image();
+
+            logoImg.src = "images/logo.png";
+            stampImg.src = "images/stamp.png";
+
+            // ✅ WAIT FOR IMAGES TO LOAD
+            Promise.all([
+                new Promise(res => logoImg.onload = res),
+                new Promise(res => stampImg.onload = res)
+            ]).then(() => {
+
+                function draw(yStart, title) {
+                    let y = yStart;
+
+                    // HEADER
+                    doc.setFillColor(128, 0, 32);
+                    doc.rect(10, y, 190, 20, 'F');
+                    doc.setTextColor(255);
+                    doc.setFontSize(14);
+                    doc.text("HORLANIF ENTERPRISE", 105, y + 12, { align: 'center' });
+
+                    // ✅ LOGO (FIXED)
+                    doc.addImage(logoImg, 'PNG', 12, y + 2, 15, 15);
+
+                    y += 25;
+                    doc.setTextColor(0);
+                    doc.setFontSize(10);
+
+                    doc.text(title, 10, y);
+                    doc.text("Receipt: " + receiptNo, 130, y);
+                    y += 7;
+
+                    doc.text("Date: " + date, 10, y);
+                    doc.text("Customer: " + customer, 130, y);
+                    y += 10;
+
+                    // TABLE
+                    doc.autoTable({
+                        startY: y,
+                        head: [["Item", "Qty", "Price", "Total"]],
+                        body: data.map(d => [
+                            d.item,
+                            d.qty,
+                            "NGN" + d.price,
+                            "NGN" + d.total
+                        ]),
+                        theme: "grid",
+                        styles: {
+                            fontSize: 10,
+                            cellPadding: 3
+                        },
+                        headStyles: {
+                            fillColor: [128, 0, 32]
+                        }
+                    });
+                    y = doc.lastAutoTable.finalY + 10;
+                    doc.setFontSize(12);
+                    doc.text("TOTAL: NGN" + total, 140, y);
+                    doc.setFontSize(10);
+                    doc.text("Amount in Words: " + amountInWords, 60, y + 10);
+
+                    // QR CODE
+                    let qrDiv = document.createElement('div');
+                    qrDiv.classList.add("qr-box");
+                    new QRCode(qrDiv, {
+                        text: receiptNo,
+                        width: 30,
+                        height: 30
+                    });
+
+                    let canvas = qrDiv.querySelector('canvas');
+                    if (canvas) {
+                        let imgData = canvas.toDataURL("image/png");
+                        doc.addImage(imgData, 'PNG', 12, y + 4, 30, 30);
+                    }
+
+                    // ✅ STAMP (FIXED)
+                    doc.addImage(stampImg, 'PNG', 150, y + 10, 30, 30);
+
+                    // BORDER
+                    doc.rect(10, yStart, 190, y - yStart + 40);
+                }
+
+                // WATERMARK
+                doc.setFontSize(50);
+                doc.setTextColor(230);
+
+                let text = "HORLANIF TRADE & TECH";
+
+                // repeat across page
+                for (let x = -50; x < 250; x += 80) {
+                    for (let y = 0; y < 300; y += 80) {
+                        doc.text(text, x, y, { angle: 45 });
+                    }
+                }
+
+                doc.setTextColor(0);
+
+                draw(10, "Customer Copy");
+
+                // CUT LINE
+                doc.setLineDash([3, 3], 0);
+                doc.line(10, 150, 200, 150);
+                doc.setLineDash([]);
+                doc.text("CUT HERE", 90, 155);
+
+                draw(160, "Business Copy");
+                customer = customer.replace(/\s+/g, "_");
+
+                let fileName = `Receipts_${customer}_${month}_${year}_${receiptNo}.pdf`;
+
+                doc.save(fileName);
+            });
+        }
+    </script>
+
+</body>
+
+</html>
